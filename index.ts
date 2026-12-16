@@ -462,16 +462,20 @@ function isProbablyReadOnlyBash(command: string): boolean {
 
 export default function grillMeExtension(pi: ExtensionAPI): void {
 	let state: GrillState = cloneState(DEFAULT_STATE);
-	let managedToolNames: readonly string[] | undefined;
+	let managedToolNames: string[] | undefined;
+	let lastAppliedGrillTools: Set<string> | undefined;
 
 	function reconcileTools(): void {
 		const registered = new Set(pi.getAllTools().map((tool) => tool.name));
 		const active = pi.getActiveTools();
+		const activeGrillTools = new Set(GRILL_TOOL_NAMES.filter((name) => active.includes(name)));
 		if (!managedToolNames) {
-			const allRegistered = GRILL_TOOL_NAMES.every((name) => registered.has(name));
-			const allActive = GRILL_TOOL_NAMES.every((name) => active.includes(name));
-			if (!allRegistered || !allActive) return;
-			managedToolNames = [...GRILL_TOOL_NAMES];
+			if (!GRILL_TOOL_NAMES.every((name) => registered.has(name)) || activeGrillTools.size === 0) return;
+			managedToolNames = [...activeGrillTools];
+		} else if (lastAppliedGrillTools && state.active) {
+			const previousGrillTools = lastAppliedGrillTools;
+			const changedExternally = GRILL_TOOL_NAMES.some((name) => activeGrillTools.has(name) !== previousGrillTools.has(name));
+			if (changedExternally) managedToolNames = managedToolNames.filter((name) => activeGrillTools.has(name as typeof GRILL_TOOL_NAMES[number]));
 		}
 
 		const next = new Set(active);
@@ -479,8 +483,18 @@ export default function grillMeExtension(pi: ExtensionAPI): void {
 			if (state.active) next.add(name);
 			else next.delete(name);
 		}
+		lastAppliedGrillTools = new Set(GRILL_TOOL_NAMES.filter((name) => next.has(name)));
 		if (next.size !== active.length || active.some((name) => !next.has(name))) {
 			pi.setActiveTools([...next]);
+		}
+	}
+
+	function persistAndReconcile(ctx: ExtensionContext): void {
+		try {
+			persist();
+		} finally {
+			reconcileTools();
+			updateUi(ctx);
 		}
 	}
 
@@ -529,9 +543,7 @@ export default function grillMeExtension(pi: ExtensionAPI): void {
 		};
 		state.checkpoint = initialCheckpoint(topic, state);
 		state.lastChangeSummary = "Started grill session";
-		persist();
-		reconcileTools();
-		updateUi(ctx);
+		persistAndReconcile(ctx);
 
 		pi.sendUserMessage(`Start a Grill Me session for this topic:\n\n${topic}\n\nBegin by updating the checkpoint if needed, seed or maintain the coverage checklist and decision branches, then call grill_set_alternatives with 2-5 concrete answer choices and ask the first focused Socratic question. Mention that Tab fills/cycles suggested replies and Enter sends the selected or edited reply. Use the single thorough grilling style. When the interview is ready to end, the mandatory hardcoded output-selection phase must be entered with grill_enter_output_selection_phase before producing outputs or stopping.`);
 	}
@@ -667,9 +679,7 @@ export default function grillMeExtension(pi: ExtensionAPI): void {
 				state.currentQuestion = undefined;
 				state.alternatives = [];
 				state.lastChangeSummary = "Stopped grill session";
-				persist();
-				reconcileTools();
-				updateUi(ctx);
+				persistAndReconcile(ctx);
 				ctx.ui.notify("Grill mode stopped.", "info");
 				return;
 			}
@@ -954,8 +964,7 @@ export default function grillMeExtension(pi: ExtensionAPI): void {
 				state.currentQuestion = undefined;
 				state.alternatives = [];
 				state.lastChangeSummary = params.summary ? `Stopped after output selection: ${params.summary}` : "Stopped after output selection without outputs";
-				persist();
-				if (ctx) updateUi(ctx);
+				persistAndReconcile(ctx);
 				return {
 					content: [{ type: "text", text: state.lastChangeSummary }],
 					details: { phase: currentPhase(state), active: state.active, outcome },
