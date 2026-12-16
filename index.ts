@@ -469,9 +469,8 @@ export default function grillMeExtension(pi: ExtensionAPI): void {
 		const registered = new Set(pi.getAllTools().map((tool) => tool.name));
 		const active = pi.getActiveTools();
 		const activeGrillTools = new Set(GRILL_TOOL_NAMES.filter((name) => active.includes(name)));
-		if (!managedToolNames && GRILL_TOOL_NAMES.every((name) => registered.has(name)) && activeGrillTools.size > 0) {
-			managedToolNames = [...activeGrillTools];
-		}
+		const allRegistered = GRILL_TOOL_NAMES.every((name) => registered.has(name));
+		if (!managedToolNames && allRegistered) managedToolNames = [...activeGrillTools];
 		if (!state.active) {
 			const next = active.filter((name) => !GRILL_TOOL_NAMES.includes(name as typeof GRILL_TOOL_NAMES[number]));
 			lastAppliedGrillTools = new Set();
@@ -479,10 +478,8 @@ export default function grillMeExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
-		if (!managedToolNames) {
-			if (activeGrillTools.size === 0) return;
-			managedToolNames = [...activeGrillTools];
-		} else if (lastAppliedGrillTools) {
+		if (!managedToolNames) return;
+		if (lastAppliedGrillTools) {
 			const previousGrillTools = lastAppliedGrillTools;
 			const changedExternally = GRILL_TOOL_NAMES.some((name) => activeGrillTools.has(name) !== previousGrillTools.has(name));
 			if (changedExternally) managedToolNames = managedToolNames.filter((name) => activeGrillTools.has(name as typeof GRILL_TOOL_NAMES[number]));
